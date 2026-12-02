@@ -1,0 +1,166 @@
+# ==============================================================================
+# Vietnam Stock Prediction (VNSP) - Master Configuration
+# ==============================================================================
+
+project:
+  name: "VNSP"
+  universe: "VN100"
+  horizon_days: 5
+
+storage:
+  # Đường dẫn lưu dữ liệu bền vững trên Google Drive khi chạy Google Colab
+  colab_drive_root: "/content/drive/MyDrive/VNSP"
+  # Đường dẫn dự phòng khi chạy/test trên máy local
+  local_root: "./drive_outputs"
+
+data:
+  start_date: "2018-01-01"
+  end_date: null                # null = tự động lấy đến ngày hiện tại
+  vnstock_sources: ["DNSE", "VNDIRECT", "YFINANCE", "VCI"]
+  request_delay_sec: 0.25       # Nghỉ nhẹ giữa các request để tránh rate-limit
+  max_retries: 3
+  min_history_days: 60          # Tối thiểu 60 phiên lịch sử để tính features
+  min_avg_turnover_vnd: 10000000000   # 10 tỷ VND / phiên (Hard liquidity filter)
+  hose_price_limit: 0.07        # Biên độ ±7% sàn HOSE
+  limit_detect_threshold: 0.067 # Ngưỡng nhận diện phiên trần/sàn
+  macro_tickers:
+    sp500: "^GSPC"
+    dxy: "DX-Y.NYB"
+    usdvnd: "VND=X"
+    us10y: "^TNX"
+    wti: "CL=F"
+
+labeling:
+  horizon_days: 5
+  entry_price: "close_t"        # "close_t" hoặc "open_t1" (backtest luôn dùng open_t1)
+  market:
+    mode: "volatility_adjusted" # "fixed" hoặc "volatility_adjusted"
+    fixed_threshold: 0.015      # ±1.5% nếu dùng mode fixed
+    vol_k: 0.50                 # k * sigma_20d * sqrt(H)
+    vol_min_threshold: 0.010    # Sàn ngưỡng 1.0%
+    vol_max_threshold: 0.030    # Trần ngưỡng 3.0%
+  stock:
+    primary_target: "abs_up"    # "abs_up" (tăng > cost buffer) hoặc "rel_outperform" (vượt VN-Index)
+    abs_up_threshold: 0.008     # +0.8% bù phí/thuế giao dịch (~0.55%)
+    rel_threshold: 0.0          # Vượt VN-Index > 0%
+
+validation:
+  min_train_days: 750           # ~3 năm giao dịch tối thiểu
+  val_days: 125                 # ~6 tháng cho early stopping & calibration
+  test_days: 125                # ~6 tháng Out-of-Sample mỗi fold
+  purge_days: 5                 # = horizon_days để chống leakage nhãn chồng lấn
+  step_days: 125                # Trượt tịnh tiến 6 tháng
+  random_seed: 42
+
+models:
+  market:
+    use_lgbm: true
+    use_catboost: true
+    ensemble_weights:
+      lgbm: 0.5
+      catboost: 0.5
+    calibrate: true
+    lgbm_params:
+      objective: "multiclass"
+      num_class: 3
+      learning_rate: 0.03
+      n_estimators: 500
+      max_depth: 4
+      num_leaves: 12
+      min_child_samples: 35
+      subsample: 0.8
+      subsample_freq: 1
+      colsample_bytree: 0.7
+      reg_alpha: 1.0
+      reg_lambda: 5.0
+      class_weight: "balanced"
+      random_state: 42
+      verbose: -1
+    catboost_params:
+      loss_function: "MultiClass"
+      iterations: 600
+      learning_rate: 0.03
+      depth: 4
+      l2_leaf_reg: 8.0
+      auto_class_weights: "Balanced"
+      random_seed: 42
+      verbose: 0
+
+  stock:
+    use_lgbm: true
+    use_catboost: true
+    use_ranker: false           # Bật true ở Phase 2 để thử nghiệm LGBMRanker
+    time_decay_half_life_days: 500
+    ensemble_weights:
+      lgbm: 0.5
+      catboost: 0.5
+    lgbm_params:
+      objective: "binary"
+      learning_rate: 0.03
+      n_estimators: 700
+      max_depth: 5
+      num_leaves: 23
+      min_child_samples: 80
+      subsample: 0.8
+      subsample_freq: 1
+      colsample_bytree: 0.7
+      reg_alpha: 1.0
+      reg_lambda: 5.0
+      random_state: 42
+      verbose: -1
+    catboost_params:
+      loss_function: "Logloss"
+      iterations: 700
+      learning_rate: 0.03
+      depth: 5
+      l2_leaf_reg: 8.0
+      random_seed: 42
+      verbose: 0
+
+ranking:
+  top_k: 10
+  hold_rank_buffer: 25          # Hysteresis: giữ mã đang nắm giữ nếu vẫn nằm trong Top 25
+  score_ema_span: 3             # Làm mượt composite_score causal (3 phiên) để giảm nhiễu đảo lệnh
+  max_sector_weight: 0.30
+  min_regime_confidence: 0.08   # Confidence Gate: nếu < 8% tự động chuyển sang trạng thái thận trọng Sideways
+  hard_risk_filters:
+    min_mdd_60d: -0.35          # Loại cổ phiếu gãy nền sâu (> 35% từ đỉnh 60 phiên)
+    max_vol_20d: 0.60           # Loại cổ phiếu biến động cực đoan (> 60%/năm)
+    max_floor_count_20d: 1      # Loại cổ phiếu liên tục nằm sàn trong 20 phiên gần nhất
+  risk_weights:
+    vol_20d: 0.35
+    downside_vol_20d: 0.35
+    mdd_60d: 0.20
+    limit_down_risk: 0.10
+  regime_profiles:
+    Bullish:
+      prob_weight: 0.75
+      risk_weight: 0.25
+      target_exposure: 0.95
+      min_prob_pct_rank: 0.55   # Thuộc nửa trên (Top 45%) về P(Up) trong rổ VN100
+      max_beta: null
+    Sideways:
+      prob_weight: 0.55
+      risk_weight: 0.45
+      target_exposure: 0.50
+      min_prob_pct_rank: 0.60
+      max_beta: 1.25
+    Bearish:
+      prob_weight: 0.30
+      risk_weight: 0.70
+      target_exposure: 0.15
+      min_prob_pct_rank: 0.75
+      max_beta: 0.95
+
+backtest:
+  initial_capital_vnd: 1000000000     # 1 tỷ VND
+  rebalance_every_days: 20            # Tái cơ cấu mỗi 20 phiên (~1 tháng) để tối ưu sau phí/thuế VN
+  top_k: 10
+  min_weight_change_to_trade: 0.03    # No-trade band 3%: không đảo lệnh lặt vặt tốn phí
+  weighting_scheme: "inverse_vol"     # "equal" hoặc "inverse_vol"
+  buy_fee: 0.0015                     # 0.15% phí mua
+  sell_fee: 0.0015                    # 0.15% phí bán
+  sell_tax: 0.0010                    # 0.10% thuế TNCN bán CK
+  slippage: 0.0010                    # 0.10% trượt giá mỗi chiều
+  risk_free_rate_annual: 0.04         # Lãi suất phi rủi ro 4%/năm
+  enforce_price_limits: true          # Không mua trần cứng / không bán sàn trắng bên mua

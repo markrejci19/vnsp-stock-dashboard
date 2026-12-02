@@ -1,0 +1,104 @@
+name: VNSP Daily Data Update & Deploy Pages
+
+on:
+  schedule:
+    # 08:35 UTC = 15:35 giờ Việt Nam (UTC+7), Thứ 2 - Thứ 6 (sau đóng cửa HOSE)
+    - cron: "35 8 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      lookback_days:
+        description: "Số ngày lịch sử tải về khi cache trống (mặc định 420 ngày ~ 1.2 năm)"
+        required: false
+        default: "420"
+  push:
+    branches: ["main"]
+    paths-ignore:
+      - "**.md"
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "vnsp-pages"
+  cancel-in-progress: false
+
+jobs:
+  update-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python 3.11
+        if: github.event_name != 'push' || hashFiles('data/latest.json') == ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: "requirements-cloud.txt"
+
+      - name: Restore raw OHLCV cache
+        if: github.event_name != 'push' || hashFiles('data/latest.json') == ''
+        uses: actions/cache@v4
+        with:
+          path: drive_outputs/data/raw
+          key: vnsp-raw-ohlcv-${{ github.run_id }}
+          restore-keys: |
+            vnsp-raw-ohlcv-
+
+      - name: Install cloud dependencies
+        if: github.event_name != 'push' || hashFiles('data/latest.json') == ''
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-cloud.txt
+
+      - name: Run daily VNSP inference & update web dashboard
+        if: github.event_name != 'push' || hashFiles('data/latest.json') == ''
+        env:
+          LOOKBACK_DAYS: ${{ inputs.lookback_days || '420' }}
+        run: |
+          python scripts/update_daily_web.py --lookback-days "${LOOKBACK_DAYS}"
+
+      - name: Commit updated index.html and data/latest.json
+        if: github.event_name != 'push'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add index.html data/latest.json
+          if ! git diff --cached --quiet; then
+            DATE_STR=$(TZ="Asia/Ho_Chi_Minh" date +"%Y-%m-%d %H:%M ICT")
+            git commit -m "chore(data): daily VNSP update (${DATE_STR}) [skip ci]"
+            git push
+          else
+            echo "No data changes to commit."
+          fi
+
+      - name: Prepare static site bundle for GitHub Pages
+        run: |
+          mkdir -p _site/data
+          cp index.html _site/index.html
+          cp data/latest.json _site/data/latest.json
+          touch _site/.nojekyll
+
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+  deploy:
+    needs: update-and-build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

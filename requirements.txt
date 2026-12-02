@@ -1,0 +1,26 @@
+# Core Data & Storage
+pandas>=2.1.0
+numpy>=1.24.0
+pyarrow>=14.0.0
+pyyaml>=6.0
+scipy>=1.11.0
+tqdm>=4.66.0
+
+# Market Data (DNSE & VNDirect public OHLCV are built-in via stdlib urllib; yfinance for global macro & fallback)
+yfinance>=0.2.40
+
+# Optional: vnstock (install separately if you have vnstock Open API access)
+# pip install -U --extra-index-url https://vnstocks.com/api/packages vnstock
+
+# Machine Learning & Explainability
+scikit-learn>=1.3.0
+lightgbm>=4.1.0
+catboost>=1.2.2
+optuna>=3.5.0
+shap>=0.44.0
+joblib>=1.3.0
+
+# Visualization & Reporting
+plotly>=5.18.0
+matplotlib>=3.8.0
+seaborn>=0.13.0

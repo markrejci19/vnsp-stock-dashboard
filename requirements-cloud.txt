@@ -1,0 +1,12 @@
+# Lightweight dependencies for GitHub Actions daily web update
+pandas>=2.1.0
+numpy>=1.24.0
+pyarrow>=14.0.0
+pyyaml>=6.0
+scipy>=1.11.0
+tqdm>=4.66.0
+yfinance>=0.2.40
+scikit-learn>=1.3.0
+lightgbm>=4.1.0
+catboost>=1.2.2
+joblib>=1.3.0
